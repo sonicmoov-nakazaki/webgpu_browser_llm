@@ -8,11 +8,12 @@ import { cpuLayerNorm, gpuLayerNorm } from "./kernels/layernorm";
 import { cpuSoftmax, gpuSoftmax } from "./kernels/softmax";
 import { cpuAttention, gpuAttention } from "./kernels/attention";
 import { loadSafetensors, type ModelWeights } from "./model/weights";
-import { gpt2Forward } from "./model/gpt2";
+import { clearWeightCache, gpt2Forward } from "./model/gpt2";
 import { tokenize, detokenize } from "./model/tokenizer";
 import { generate } from "./inference/generate";
 import { destroyGpuKVCache } from "./inference/kv_cache";
 import { loadQ4Weights, type Q4ModelWeights } from "./model/weights_q4";
+import { GPT2_MEDIUM, GPT2_SMALL } from "./model/config";
 
 const app = document.getElementById("app")!;
 const gpuInfo = document.getElementById("gpu-info")!;
@@ -379,31 +380,63 @@ async function main() {
   const q4Checkbox = document.createElement("input");
   q4Checkbox.type = "checkbox";
   q4Checkbox.checked = false;
+  const modelselect = document.createElement("select");
+  modelselect.innerHTML = `
+    <option value="gpt2">GPT-2 Small</option>
+    <option value="gpt2-medium">GPT-2 Medium</option>
+  `;
   q4Label.appendChild(q4Checkbox);
   q4Label.appendChild(document.createTextNode("Use Q4 Weights"));
   genDiv.appendChild(q4Label);
+  genDiv.appendChild(modelselect);
+
+  const fp32Cache = new Map<string, ModelWeights>();
+  const q4Cache = new Map<string, Q4ModelWeights>();
 
   genBtn.onclick = async () => {
     genBtn.disabled = true;
+    const model = modelselect.value;
+    const MODEL_MAP = {
+      "gpt2": {
+        config: GPT2_SMALL,
+        fp32: "models/gpt2/model.safetensors",
+        q4: "models/gpt2/model_q4.bin"
+      },
+      "gpt2-medium": {
+        config: GPT2_MEDIUM,
+        fp32: null,
+        q4: "models/gpt2-medium/model_q4.bin"
+      },
+    };
+
+    const modelInfo = MODEL_MAP[model as keyof typeof MODEL_MAP];
+
     genBtn.textContent = "Loading weights...";
-
-
 
     const useQ4 = q4Checkbox.checked;
 
     let weights: ModelWeights | Q4ModelWeights;
     if (useQ4) {
       genBtn.textContent = "Loading Q4 weights...";
-      if (!q4WeightsCache) {
-        q4WeightsCache = await loadQ4Weights("/models/gpt2/model_q4.bin");
+      if (!q4Cache.has(model)) {
+        const q4Weights = await loadQ4Weights(`/${modelInfo.q4}`);
+        q4Cache.set(model, q4Weights);
       }
-      weights = q4WeightsCache;
+      weights = q4Cache.get(model)!;
     } else {
       genBtn.textContent = "Using full precision weights...";
-      if (!weightsCache) {
-        weightsCache = await loadSafetensors("/models/gpt2/model.safetensors");
+      if (!modelInfo.fp32) {
+        alert("this model supports Q4 only");
+        genBtn.disabled = false;
+        genBtn.textContent = "Generate";
+        return;
       }
-      weights = weightsCache;
+
+      if (!fp32Cache.has(model)) {
+        const fp32Weights = await loadSafetensors(`/${modelInfo.fp32}`);
+        fp32Cache.set(model, fp32Weights);
+      }
+      weights = fp32Cache.get(model)!;
     }
 
     genBtn.textContent = "Generating...";
@@ -420,6 +453,7 @@ async function main() {
       temperature: 0.8,
       useKVCache,
       quantized: useQ4,
+      config: modelInfo.config,
       onToken: (token, elapsed) => {
         console.log(`Token: "${detokenize([token])}" (${elapsed.toFixed(0)}ms)`);
       },
@@ -440,6 +474,16 @@ async function main() {
 
     genBtn.disabled = false;
     genBtn.textContent = "Generate";
+  };
+
+  modelselect.onchange = () => {
+    clearWeightCache();
+    if (modelselect.value === "gpt2-medium") {
+      q4Checkbox.checked = true;
+      q4Checkbox.disabled = true;
+    } else {
+      q4Checkbox.disabled = false;
+    }
   };
 
 }

@@ -9,7 +9,7 @@ import { gpuSoftmaxBuf } from "../kernels/softmax";
 import { cpuTranspose, gpuSlice, gpuTranspose } from "../kernels/tensor_ops";
 import { gpuVecAddBuf } from "../kernels/vecadd";
 import { createEmptyStorageBuffer, createStorageBuffer, readBuffer } from "../gpu/buffer";
-import { GPT2_SMALL } from "./config";
+import { GPT2_SMALL, type GPT2Config } from "./config";
 import { getTensor, type ModelWeights } from "./weights";
 import { createQ4GpuBuffers, getF32Tensor, getQ4Tensor, type Q4GpuBuffer, type Q4ModelWeights } from "./weights_q4";
 import { gpuTiledMatmulQ4Buf } from "../kernels/gemm_q4";
@@ -155,14 +155,30 @@ const getTensorCompat = (
     }
 }
 
+export const clearWeightCache = (): void => {
+    for (const buf of weightBufCache.values()) buf.destroy();
+    weightBufCache.clear();
+    for (const bufs of q4BufCache.values()) {
+        bufs.scales.destroy();
+        bufs.zeroPoints.destroy();
+        bufs.packedData.destroy();
+    }
+    q4BufCache.clear();
+    if (wteTBuf) {
+        wteTBuf.destroy();
+        wteTBuf = null;
+    }
+}
+
 export const gpt2Forward = async (
     device: GPUDevice,
     tokens: Uint32Array,
     weights: ModelWeights | Q4ModelWeights,
     cache?: GpuKVCache,
     quantized: boolean = false,
+    config: GPT2Config = GPT2_SMALL,
 ): Promise<{ logits: Float32Array, cache: GpuKVCache }> => {
-    const { vocab_size, embed_dim, n_heads, n_layers, ffn_dim, max_seq_len } = GPT2_SMALL;
+    const { vocab_size, embed_dim, n_heads, n_layers, ffn_dim, max_seq_len } = config;
 
     const isDecoding = cache && cache.length > 0;
     const seq_len = isDecoding ? 1 : tokens.length;

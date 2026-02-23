@@ -1,4 +1,4 @@
-import { GPT2_SMALL } from "../model/config";
+import { GPT2_SMALL, type GPT2Config } from "../model/config";
 import { gpt2Forward } from "../model/gpt2";
 import type { ModelWeights } from "../model/weights";
 import type { Q4ModelWeights } from "../model/weights_q4";
@@ -11,6 +11,7 @@ export interface GenerationOptions {
     temperature?: number;
     useKVCache?: boolean;
     quantized?: boolean;
+    config?: GPT2Config;
     onToken?: (token: number, elapsed: number) => void;
 }
 
@@ -20,10 +21,11 @@ export const generate = async (
     inputTokens: Uint32Array,
     options: GenerationOptions,
 ): Promise<number[]> => {
-    const { vocab_size } = GPT2_SMALL;
     const tokens = Array.from(inputTokens);
     const useCache = options.useKVCache !== false;
     let cache: GpuKVCache | undefined;
+    const config = options.config ?? GPT2_SMALL;
+    const { vocab_size } = config;
 
     for (let i = 0; i < options.maxTokens; i++) {
         console.log(`Generating token ${i + 1}/${options.maxTokens}, current length:${tokens.length}, cache:${useCache}`);
@@ -33,6 +35,7 @@ export const generate = async (
             device, new Uint32Array(tokens), weights,
             useCache ? cache : undefined,
             options.quantized,
+            config
         );
         if (useCache) {
             cache = result.cache;
