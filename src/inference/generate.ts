@@ -1,6 +1,7 @@
 import { GPT2_SMALL } from "../model/config";
 import { gpt2Forward } from "../model/gpt2";
 import type { ModelWeights } from "../model/weights";
+import type { Q4ModelWeights } from "../model/weights_q4";
 import { destroyGpuKVCache, type GpuKVCache } from "./kv_cache";
 import { greedySample, topKSample } from "./sampling";
 
@@ -9,12 +10,13 @@ export interface GenerationOptions {
     topK?: number;
     temperature?: number;
     useKVCache?: boolean;
+    quantized?: boolean;
     onToken?: (token: number, elapsed: number) => void;
 }
 
 export const generate = async (
     device: GPUDevice,
-    weights: ModelWeights,
+    weights: ModelWeights | Q4ModelWeights,
     inputTokens: Uint32Array,
     options: GenerationOptions,
 ): Promise<number[]> => {
@@ -30,6 +32,7 @@ export const generate = async (
         const result = await gpt2Forward(
             device, new Uint32Array(tokens), weights,
             useCache ? cache : undefined,
+            options.quantized,
         );
         if (useCache) {
             cache = result.cache;

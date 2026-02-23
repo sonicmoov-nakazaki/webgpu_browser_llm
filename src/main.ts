@@ -7,11 +7,12 @@ import { cpuEmbedding, gpuEmbedding } from "./kernels/embedding";
 import { cpuLayerNorm, gpuLayerNorm } from "./kernels/layernorm";
 import { cpuSoftmax, gpuSoftmax } from "./kernels/softmax";
 import { cpuAttention, gpuAttention } from "./kernels/attention";
-import { loadSafetensors } from "./model/weights";
+import { loadSafetensors, type ModelWeights } from "./model/weights";
 import { gpt2Forward } from "./model/gpt2";
 import { tokenize, detokenize } from "./model/tokenizer";
 import { generate } from "./inference/generate";
 import { destroyGpuKVCache } from "./inference/kv_cache";
+import { loadQ4Weights, type Q4ModelWeights } from "./model/weights_q4";
 
 const app = document.getElementById("app")!;
 const gpuInfo = document.getElementById("gpu-info")!;
@@ -305,6 +306,7 @@ async function main() {
   app.appendChild(gpt2Div);
 
   let weightsCache: Awaited<ReturnType<typeof loadSafetensors>> | null = null;
+  let q4WeightsCache: Q4ModelWeights | null = null;
 
   gpt2Btn.onclick = async () => {
     gpt2Btn.disabled = true;
@@ -373,13 +375,35 @@ async function main() {
   genDiv.appendChild(kvLabel);
   genDiv.appendChild(genBtn);
   app.appendChild(genDiv);
+  const q4Label = document.createElement("label");
+  const q4Checkbox = document.createElement("input");
+  q4Checkbox.type = "checkbox";
+  q4Checkbox.checked = false;
+  q4Label.appendChild(q4Checkbox);
+  q4Label.appendChild(document.createTextNode("Use Q4 Weights"));
+  genDiv.appendChild(q4Label);
 
   genBtn.onclick = async () => {
     genBtn.disabled = true;
     genBtn.textContent = "Loading weights...";
 
-    if (!weightsCache) {
-      weightsCache = await loadSafetensors("/models/gpt2/model.safetensors");
+
+
+    const useQ4 = q4Checkbox.checked;
+
+    let weights: ModelWeights | Q4ModelWeights;
+    if (useQ4) {
+      genBtn.textContent = "Loading Q4 weights...";
+      if (!q4WeightsCache) {
+        q4WeightsCache = await loadQ4Weights("/models/gpt2/model_q4.bin");
+      }
+      weights = q4WeightsCache;
+    } else {
+      genBtn.textContent = "Using full precision weights...";
+      if (!weightsCache) {
+        weightsCache = await loadSafetensors("/models/gpt2/model.safetensors");
+      }
+      weights = weightsCache;
     }
 
     genBtn.textContent = "Generating...";
@@ -390,11 +414,12 @@ async function main() {
     const useKVCache = kvCheckbox.checked;
 
     const t0 = performance.now();
-    const allTokens = await generate(device, weightsCache, inputTokens, {
+    const allTokens = await generate(device, weights, inputTokens, {
       maxTokens,
       topK: 40,
       temperature: 0.8,
       useKVCache,
+      quantized: useQ4,
       onToken: (token, elapsed) => {
         console.log(`Token: "${detokenize([token])}" (${elapsed.toFixed(0)}ms)`);
       },

@@ -11,17 +11,34 @@ import { gpuVecAddBuf } from "../kernels/vecadd";
 import { createEmptyStorageBuffer, createStorageBuffer, readBuffer } from "../gpu/buffer";
 import { GPT2_SMALL } from "./config";
 import { getTensor, type ModelWeights } from "./weights";
+import { createQ4GpuBuffers, getF32Tensor, getQ4Tensor, type Q4GpuBuffer, type Q4ModelWeights } from "./weights_q4";
+import { gpuTiledMatmulQ4Buf } from "../kernels/gemm_q4";
 
-// 重みバッファキャッシュ（GPU上に保持）
 const weightBufCache = new Map<string, GPUBuffer>();
 
-function getWeightBuf(device: GPUDevice, weights: ModelWeights, name: string): GPUBuffer {
+function getWeightBuf(device: GPUDevice, weights: ModelWeights | Q4ModelWeights, name: string): GPUBuffer {
     let buf = weightBufCache.get(name);
     if (!buf) {
-        buf = createStorageBuffer(device, getTensor(weights, name));
+        buf = createStorageBuffer(device, getTensorCompat(weights, name));
         weightBufCache.set(name, buf);
     }
     return buf;
+}
+
+const q4BufCache = new Map<string, Q4GpuBuffer>();
+
+const getQ4WeightBuf = (
+    device: GPUDevice,
+    weights: Q4ModelWeights,
+    name: string
+): Q4GpuBuffer => {
+    let bufs = q4BufCache.get(name);
+    if (!bufs) {
+        const q4 = getQ4Tensor(weights, name);
+        bufs = createQ4GpuBuffers(device, q4);
+        q4BufCache.set(name, bufs);
+    }
+    return bufs;
 }
 
 let wteTBuf: GPUBuffer | null = null;
@@ -36,18 +53,17 @@ const broadcastBias = (
     return result;
 }
 
-function getBiasBuf(device: GPUDevice, weights: ModelWeights, name: string, seq_len: number): GPUBuffer {
+function getBiasBuf(device: GPUDevice, weights: ModelWeights | Q4ModelWeights, name: string, seq_len: number): GPUBuffer {
     const cacheKey = `${name}:broadcast:${seq_len}`;
     let buf = weightBufCache.get(cacheKey);
     if (!buf) {
-        const bias = getTensor(weights, name);
+        const bias = getTensorCompat(weights, name);
         buf = createStorageBuffer(device, broadcastBias(bias, seq_len));
         weightBufCache.set(cacheKey, buf);
     }
     return buf;
 }
 
-// 全てGPU上で実行（readbackゼロ）
 const multiHeadAttentionGpu = (
     device: GPUDevice,
     Q: GPUBuffer,
@@ -91,11 +107,60 @@ const multiHeadAttentionGpu = (
     return outputBuf;
 }
 
+const isQ4Tensor = (
+    weights: any,
+    name: string
+): boolean => {
+    return weights.header[name]?.dtype === 'q4';
+}
+
+const matmul = (
+    device: GPUDevice,
+    input: GPUBuffer,
+    weightName: string,
+    M: number,
+    N: number,
+    K: number,
+    weights: ModelWeights | Q4ModelWeights,
+    quantized: boolean,
+    encoder?: GPUCommandEncoder,
+): GPUBuffer => {
+    if (quantized && isQ4Tensor(weights, weightName)) {
+        const q4 = getQ4WeightBuf(device, weights as Q4ModelWeights, weightName);
+        return gpuTiledMatmulQ4Buf(
+            device,
+            input,
+            q4.packedData,
+            q4.scales,
+            q4.zeroPoints,
+            M,
+            N,
+            K,
+            encoder
+        );
+    } else {
+        const wBuf = getWeightBuf(device, weights as ModelWeights, weightName);
+        return gpuTiledMatmulBuf(device, input, wBuf, M, N, K, "tiled", encoder);
+    }
+}
+
+const getTensorCompat = (
+    weight: ModelWeights | Q4ModelWeights,
+    name: string
+):Float32Array => {
+    if ("dataOffset" in weight) {
+        return getF32Tensor(weight as Q4ModelWeights, name);
+    } else {
+        return getTensor(weight, name);
+    }
+}
+
 export const gpt2Forward = async (
     device: GPUDevice,
     tokens: Uint32Array,
-    weights: ModelWeights,
+    weights: ModelWeights | Q4ModelWeights,
     cache?: GpuKVCache,
+    quantized: boolean = false,
 ): Promise<{ logits: Float32Array, cache: GpuKVCache }> => {
     const { vocab_size, embed_dim, n_heads, n_layers, ffn_dim, max_seq_len } = GPT2_SMALL;
 
@@ -114,12 +179,9 @@ export const gpt2Forward = async (
         ? new Uint32Array([cache.length])
         : new Uint32Array(seq_len).map((_, i) => i);
 
-    // 共有 CommandEncoder — 全コマンドを1回の submit にバッチ化
     const encoder = device.createCommandEncoder();
-    // submit 後にまとめて destroy する中間バッファ
     const tempBufs: GPUBuffer[] = [];
 
-    // Embedding
     const wteBuf = getWeightBuf(device, weights, "wte.weight");
     const wpeBuf = getWeightBuf(device, weights, "wpe.weight");
     const tokenEmbedBuf = gpuEmbeddingBuf(device, wteBuf, newTokens, embed_dim, encoder);
@@ -131,27 +193,32 @@ export const gpt2Forward = async (
     for (let i = 0; i < n_layers; i++) {
         const prefix = `h.${i}`;
 
-        // LayerNorm 1
         const ln1GammaBuf = getWeightBuf(device, weights, `${prefix}.ln_1.weight`);
         const ln1BetaBuf = getWeightBuf(device, weights, `${prefix}.ln_1.bias`);
         const ln1Out = gpuLayerNormBuf(device, hidden, ln1GammaBuf, ln1BetaBuf, seq_len, embed_dim, encoder);
 
-        // c_attn: matmul + bias
-        const c_attn_w_buf = getWeightBuf(device, weights, `${prefix}.attn.c_attn.weight`);
-        const qkvBuf = gpuTiledMatmulBuf(device, ln1Out, c_attn_w_buf, seq_len, embed_dim * 3, embed_dim, "tiled", encoder);
+        const qkvBuf = matmul(
+            device, 
+            ln1Out, 
+            `${prefix}.attn.c_attn.weight`,
+            seq_len, 
+            embed_dim * 3, 
+            embed_dim, 
+            weights, 
+            quantized, 
+            encoder
+        );
         tempBufs.push(ln1Out);
 
         const c_attn_b_buf = getBiasBuf(device, weights, `${prefix}.attn.c_attn.bias`, seq_len);
         const qkvBiasedBuf = gpuVecAddBuf(device, qkvBuf, c_attn_b_buf, seq_len * 3 * embed_dim, encoder);
         tempBufs.push(qkvBuf);
 
-        // QKV分割をGPU上で実行（readbackなし）
         const Q_buf = gpuSlice(device, qkvBiasedBuf, seq_len, 3 * embed_dim, 0, embed_dim, encoder);
         const K_buf = gpuSlice(device, qkvBiasedBuf, seq_len, 3 * embed_dim, embed_dim, 2 * embed_dim, encoder);
         const V_buf = gpuSlice(device, qkvBiasedBuf, seq_len, 3 * embed_dim, 2 * embed_dim, 3 * embed_dim, encoder);
         tempBufs.push(qkvBiasedBuf);
 
-        // GPU KVキャッシュに追加（copyBufferToBuffer）
         appendToGpuCache(device, cache, i, K_buf, V_buf, seq_len, embed_dim, encoder);
         tempBufs.push(K_buf, V_buf);
 
@@ -159,34 +226,47 @@ export const gpt2Forward = async (
         const fullV_buf = cache.values[i];
         const total_len = cache.seqLens[i];
 
-        // Attention（全てGPU上）
         const attnOutBuf = multiHeadAttentionGpu(
             device, Q_buf, fullK_buf, fullV_buf, seq_len, total_len, embed_dim, n_heads, encoder, tempBufs,
         );
         tempBufs.push(Q_buf);
 
-        // Projection
-        const c_proj_w_buf = getWeightBuf(device, weights, `${prefix}.attn.c_proj.weight`);
-        const projBuf = gpuTiledMatmulBuf(device, attnOutBuf, c_proj_w_buf, seq_len, embed_dim, embed_dim, "tiled", encoder);
+        const projBuf = matmul(
+            device, 
+            attnOutBuf, 
+            `${prefix}.attn.c_proj.weight`,
+            seq_len, 
+            embed_dim, 
+            embed_dim, 
+            weights,
+            quantized, 
+            encoder
+        );
         tempBufs.push(attnOutBuf);
 
         const c_proj_b_buf = getBiasBuf(device, weights, `${prefix}.attn.c_proj.bias`, seq_len);
         const projBiasedBuf = gpuVecAddBuf(device, projBuf, c_proj_b_buf, seq_len * embed_dim, encoder);
         tempBufs.push(projBuf);
 
-        // Residual 1
         const newHidden1 = gpuVecAddBuf(device, hidden, projBiasedBuf, seq_len * embed_dim, encoder);
         tempBufs.push(hidden, projBiasedBuf);
         hidden = newHidden1;
 
-        // LayerNorm 2
         const ln2GammaBuf = getWeightBuf(device, weights, `${prefix}.ln_2.weight`);
         const ln2BetaBuf = getWeightBuf(device, weights, `${prefix}.ln_2.bias`);
         const ln2Out = gpuLayerNormBuf(device, hidden, ln2GammaBuf, ln2BetaBuf, seq_len, embed_dim, encoder);
 
-        // FFN
-        const fc_w_buf = getWeightBuf(device, weights, `${prefix}.mlp.c_fc.weight`);
-        const fcOutBuf = gpuTiledMatmulBuf(device, ln2Out, fc_w_buf, seq_len, ffn_dim, embed_dim, "tiled", encoder);
+        const fcOutBuf = matmul(
+            device, 
+            ln2Out, 
+            `${prefix}.mlp.c_fc.weight`,
+            seq_len,
+            ffn_dim,
+            embed_dim,
+            weights,
+            quantized,
+            encoder
+        );
         tempBufs.push(ln2Out);
 
         const fc_b_buf = getBiasBuf(device, weights, `${prefix}.mlp.c_fc.bias`, seq_len);
@@ -196,42 +276,46 @@ export const gpt2Forward = async (
         const geluOutBuf = gpuGeluBuf(device, fcBiasedBuf, seq_len * ffn_dim, encoder);
         tempBufs.push(fcBiasedBuf);
 
-        const proj_w_buf = getWeightBuf(device, weights, `${prefix}.mlp.c_proj.weight`);
-        const ffnOutBuf = gpuTiledMatmulBuf(device, geluOutBuf, proj_w_buf, seq_len, embed_dim, ffn_dim, "tiled", encoder);
+        const ffnOutBuf = matmul(
+            device, 
+            geluOutBuf, 
+            `${prefix}.mlp.c_proj.weight`, 
+            seq_len, 
+            embed_dim, 
+            ffn_dim, 
+            weights,
+            quantized, 
+            encoder
+        );
         tempBufs.push(geluOutBuf);
 
         const mlp_proj_b_buf = getBiasBuf(device, weights, `${prefix}.mlp.c_proj.bias`, seq_len);
         const ffnBiasedBuf = gpuVecAddBuf(device, ffnOutBuf, mlp_proj_b_buf, seq_len * embed_dim, encoder);
         tempBufs.push(ffnOutBuf);
 
-        // Residual 2
         const newHidden2 = gpuVecAddBuf(device, hidden, ffnBiasedBuf, seq_len * embed_dim, encoder);
         tempBufs.push(hidden, ffnBiasedBuf);
         hidden = newHidden2;
     }
 
-    // Final LayerNorm
     const lnFGammaBuf = getWeightBuf(device, weights, "ln_f.weight");
     const lnFBetaBuf = getWeightBuf(device, weights, "ln_f.bias");
     const finalLnBuf = gpuLayerNormBuf(device, hidden, lnFGammaBuf, lnFBetaBuf, seq_len, embed_dim, encoder);
     tempBufs.push(hidden);
 
-    // Logits
     if (!wteTBuf) {
-        const wte = getTensor(weights, "wte.weight");
+        const wte = getTensorCompat(weights, "wte.weight");
         const wteT = cpuTranspose(wte, vocab_size, embed_dim);
         wteTBuf = createStorageBuffer(device, wteT);
     }
     const logitsBuf = gpuTiledMatmulBuf(device, finalLnBuf, wteTBuf, seq_len, vocab_size, embed_dim, "tiled", encoder);
     tempBufs.push(finalLnBuf);
 
-    // 一括 submit → readback
     device.queue.submit([encoder.finish()]);
 
     const logits = await readBuffer(device, logitsBuf);
     logitsBuf.destroy();
 
-    // submit 後に中間バッファをまとめて破棄
     for (const buf of tempBufs) {
         buf.destroy();
     }
