@@ -12,12 +12,12 @@ export async function gpuVecAdd(
     const bufferB = createStorageBuffer(device, b);
     const resultBuffer = createEmptyStorageBuffer(device, a.byteLength);
 
-    const pipelie = createComputePipeline(device, shaderCode);
-    const bindgroup = createBindGroup(device, pipelie, [bufferA, bufferB, resultBuffer]);
+    const pipeline = createComputePipeline(device, shaderCode);
+    const bindgroup = createBindGroup(device, pipeline, [bufferA, bufferB, resultBuffer]);
 
     const commandEncoder = device.createCommandEncoder();
     const passEncoder = commandEncoder.beginComputePass();
-    passEncoder.setPipeline(pipelie);
+    passEncoder.setPipeline(pipeline);
     passEncoder.setBindGroup(0, bindgroup);
     passEncoder.dispatchWorkgroups(Math.ceil(a.length / 64));
     passEncoder.end();

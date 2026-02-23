@@ -33,7 +33,7 @@ export const loadQ4Weights =
 
         const headerSize = Number(new DataView(buffer).getBigUint64(0, true));
         console.log("headerSize:", headerSize, "bufferSize:", buffer.byteLength);
-        
+
         const headerBytes = new Uint8Array(buffer, 8, headerSize);
         const headerJson = new TextDecoder().decode(headerBytes);
         const header = JSON.parse(headerJson) as Q4Header;
@@ -52,9 +52,9 @@ export const getF32Tensor = (
     const info = weights.header[name];
     if (info.dtype !== 'f32') throw new Error(`Tensor ${name} is not f32`);
 
-    const [statr, end] = info.data_offsets;
-    const byteOffset = weights.dataOffset + statr;
-    const byteLength = end - statr;
+    const [start, end] = info.data_offsets;
+    const byteOffset = weights.dataOffset + start;
+    const byteLength = end - start;
 
     const slice = new Uint8Array(weights.buffer, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
@@ -78,11 +78,11 @@ export const getQ4Tensor = (
     const info = weights.header[name];
     if (info.dtype !== 'q4') throw new Error(`Tensor ${name} is not q4`);
 
-    const [statr, end] = info.data_offsets;
-    const byteOffset = weights.dataOffset + statr;
+    const [start, end] = info.data_offsets;
+    const byteOffset = weights.dataOffset + start;
 
     const { n_blocks, original_size, } = info;
-    const totalBytes = end - statr;
+    const totalBytes = end - start;
     const raw = new Int8Array(weights.buffer, byteOffset, totalBytes);
     const copy = new Int8Array(totalBytes);
     copy.set(raw);

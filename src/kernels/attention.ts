@@ -26,12 +26,12 @@ const shader = /* wgsl */`
 
         let row = idx / params.seq_len;
         let col = idx % params.seq_len;
-        let scala = 1.0 / sqrt(f32(params.d_k));
+        let scale = 1.0 / sqrt(f32(params.d_k));
 
         if (col > row) {
             scores[idx] = -3.402823e+38;
         } else {
-            scores[idx] *= scala;
+            scores[idx] *= scale;
         }
     }
 `;
