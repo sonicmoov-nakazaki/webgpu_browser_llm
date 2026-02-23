@@ -1,0 +1,25 @@
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <title>WebGPU Kernel Bench</title>
+      <style>
+        body { font-family: monospace; max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
+        button { margin: 0.5rem 0.5rem 0.5rem 0; padding: 0.4rem 1rem; cursor: pointer; }
+        .result { background: #f4f4f4; padding: 1rem; margin: 0.5rem 0 1.5rem; white-space:
+  pre-wrap; }
+        .pass { border-left: 4px solid #2d2; }
+        .fail { border-left: 4px solid #d22; }
+        select { padding: 0.3rem; }
+      </style>
+    </head>
+    <body>
+      <h1>WebGPU Kernel Bench</h1>
+      <div id="gpu-info"></div>
+      <hr />
+      <div id="app"></div>
+      <script type="module" src="/src/main.ts"></script>
+    </body>
+  </html>
+  
