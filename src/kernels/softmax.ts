@@ -104,7 +104,6 @@ export const gpuSoftmax = async (
     return result;
 }
 
-// GPUBuffer版（readbackなし）
 export function gpuSoftmaxBuf(
     device: GPUDevice,
     input: GPUBuffer,

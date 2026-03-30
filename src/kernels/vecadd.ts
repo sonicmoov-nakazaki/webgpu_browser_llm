@@ -34,7 +34,6 @@ export async function gpuVecAdd(
     return result;
 }
 
-// GPUBuffer版（readbackなし）
 export function gpuVecAddBuf(
     device: GPUDevice,
     a: GPUBuffer,

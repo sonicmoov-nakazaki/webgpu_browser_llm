@@ -1,25 +1,94 @@
-  <!doctype html>
-  <html lang="en">
-    <head>
-      <meta charset="UTF-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>WebGPU Kernel Bench</title>
-      <style>
-        body { font-family: monospace; max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
-        button { margin: 0.5rem 0.5rem 0.5rem 0; padding: 0.4rem 1rem; cursor: pointer; }
-        .result { background: #f4f4f4; padding: 1rem; margin: 0.5rem 0 1.5rem; white-space:
-  pre-wrap; }
-        .pass { border-left: 4px solid #2d2; }
-        .fail { border-left: 4px solid #d22; }
-        select { padding: 0.3rem; }
-      </style>
-    </head>
-    <body>
-      <h1>WebGPU Kernel Bench</h1>
-      <div id="gpu-info"></div>
-      <hr />
-      <div id="app"></div>
-      <script type="module" src="/src/main.ts"></script>
-    </body>
-  </html>
-  
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WebGPU GPT-2</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        max-width: 640px;
+        margin: 3rem auto;
+        padding: 0 1.5rem;
+        color: #222;
+        line-height: 1.6;
+      }
+      h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+      .subtitle { color: #888; font-size: 0.85rem; margin-bottom: 2rem; }
+      #gpu-info { color: #888; font-size: 0.8rem; margin-bottom: 1.5rem; }
+
+      .controls { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1.5rem; }
+      .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+
+      textarea {
+        width: 100%;
+        height: 80px;
+        padding: 0.6rem;
+        font-family: inherit;
+        font-size: 0.95rem;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        resize: vertical;
+      }
+      textarea:focus { outline: none; border-color: #666; }
+
+      select, input[type="number"] {
+        padding: 0.4rem 0.5rem;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        font-size: 0.85rem;
+      }
+      input[type="number"] { width: 60px; }
+
+      label {
+        font-size: 0.85rem;
+        display: flex;
+        align-items: center;
+        gap: 0.3rem;
+        cursor: pointer;
+      }
+
+      button {
+        padding: 0.5rem 1.5rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+        border: none;
+        border-radius: 6px;
+        cursor: pointer;
+        background: #222;
+        color: #fff;
+      }
+      button:hover { background: #444; }
+      button:disabled { background: #aaa; cursor: not-allowed; }
+
+      .output {
+        background: #f8f8f8;
+        border: 1px solid #e0e0e0;
+        border-radius: 6px;
+        padding: 1rem;
+        white-space: pre-wrap;
+        font-size: 0.95rem;
+        line-height: 1.7;
+        min-height: 60px;
+        display: none;
+      }
+      .output .prompt-text { color: #888; }
+      .output .generated-text { color: #222; }
+
+      .stats {
+        margin-top: 0.5rem;
+        font-size: 0.8rem;
+        color: #999;
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>WebGPU GPT-2</h1>
+    <p class="subtitle">GPT-2 inference running entirely in your browser via WebGPU</p>
+    <div id="gpu-info"></div>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

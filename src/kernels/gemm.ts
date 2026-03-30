@@ -53,10 +53,10 @@ const generateGemmShader = (tileSize: number, variant: GemmVariant = "tiled"): s
     return /* wgsl */`
     const TILE_SIZE: u32 = ${tileSize};
         struct Dimensions {
-        M: u32,
+            M: u32,
             N: u32,
-                K: u32
-    }
+            K: u32
+        }
 
     @group(0) @binding(0) var<uniform>dims: Dimensions;
     @group(0) @binding(1) var<storage, read > a: array<f32>;
@@ -110,7 +110,6 @@ const generateGemmShader = (tileSize: number, variant: GemmVariant = "tiled"): s
     `
 }
 
-// GPUBuffer版（readbackなし）
 export function gpuTiledMatmulBuf(
     device: GPUDevice,
     a: GPUBuffer,

@@ -50,7 +50,6 @@ export const gpuGelu = async (
     return result;
 }
 
-// GPUBuffer版（readbackなし）
 export function gpuGeluBuf(
     device: GPUDevice,
     input: GPUBuffer,

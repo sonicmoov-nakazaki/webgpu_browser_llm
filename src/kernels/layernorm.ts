@@ -116,7 +116,6 @@ export const gpuLayerNorm = async (
     return result;
 }
 
-// GPUBuffer版（readbackなし）
 export function gpuLayerNormBuf(
     device: GPUDevice,
     input: GPUBuffer,

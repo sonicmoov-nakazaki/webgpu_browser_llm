@@ -75,7 +75,6 @@ export const gpuEmbedding = async (
     return result;
 }
 
-// GPUBuffer版（readbackなし、tableはGPUBuffer）
 export function gpuEmbeddingBuf(
     device: GPUDevice,
     tableBuf: GPUBuffer,
